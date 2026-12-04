@@ -39,6 +39,15 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # Ignore retrieval timestamps when the official data and its provenance match.
+          git show HEAD:public/data/data.json > "$RUNNER_TEMP/previous.json"
+          if git diff --quiet HEAD -- data/raw && jq -e --slurpfile previous "$RUNNER_TEMP/previous.json" '
+            def comparable: del(.generated_at, .last_checked_at) | del(.weeks[].source.retrieved_at);
+            comparable == ($previous[0] | comparable)
+          ' public/data/data.json > /dev/null; then
+            echo "No data changes."
+            exit 0
+          fi
           git add data/raw data/source-index.json public/data/data.json
           if git diff --cached --quiet; then
             echo "No data changes."

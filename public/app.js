@@ -5,8 +5,19 @@ let dataset, keys, state = { disease: "influenza", key: null, prefecture: "13" }
 let trendStart = null;
 const nf = new Intl.NumberFormat("ja-JP");
 const stamp = value => value ? new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", dateStyle: "medium", timeStyle: "medium" }).format(new Date(value)) + "（日本時間）" : "—";
-const dateLabel = value => value.replaceAll("-", "/");
+const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
+const ymd = value => {const [y, m, d] = value.split("-").map(Number); return {y, m, d, wd: WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]};};
+// 2026年11月23日（月）
+const dateLabel = value => {if (!value) return "不明"; const t = ymd(value); return `${t.y}年${t.m}月${t.d}日（${t.wd}）`;};
+// 2026年11月23日（月）〜11月29日（日）
+const periodLabel = (start, end) => {
+  const a = ymd(start), b = ymd(end);
+  return `${dateLabel(start)}〜${a.y === b.y ? "" : `${b.y}年`}${b.m}月${b.d}日（${b.wd}）`;
+};
+// 11/23〜11/29
+const shortPeriod = (start, end) => {const a = ymd(start), b = ymd(end); return `${a.m}/${a.d}〜${b.m}/${b.d}`;};
 const keyLabel = key => {const [y,w] = key.split("-"); return `${y}年第${Number(w)}週`;};
+const weekWithDates = key => {const r = dataset.weeks[key]; return r ? `${keyLabel(key)}（${shortPeriod(r.start, r.end)}）` : keyLabel(key);};
 function options(select, values, chosen) {
   select.replaceChildren(...values.map(([value, label]) => {
     const option = document.createElement("option"); option.value = value; option.textContent = label; return option;
@@ -17,7 +28,7 @@ function fillWeeks() {
   const year = $("year").value;
   const available = keys.filter(key => key.startsWith(year + "-") && dataset.weeks[key].diseases[state.disease]);
   if (!available.includes(state.key)) state.key = available.at(-1);
-  options($("week"), available.slice().reverse().map(key => [key, `第${Number(key.split("-")[1])}週`]), state.key);
+  options($("week"), available.slice().reverse().map(key => [key, `第${Number(key.split("-")[1])}週（${shortPeriod(dataset.weeks[key].start, dataset.weeks[key].end)}）`]), state.key);
 }
 function fillYears() {
   const available = keys.filter(key => dataset.weeks[key].diseases[state.disease]);
@@ -49,7 +60,7 @@ function renderSources() {
   sourceLink($("source-page"), source.page_url); sourceLink($("source-csv"), source.csv_url);
   $("retrieved-at").textContent = stamp(source.retrieved_at);
   $("checked-at").textContent = stamp(dataset.last_checked_at);
-  $("source-dates").textContent = `${record.source_created_on ?? "不明"} / ${source.published_on ?? "不明"}`;
+  $("source-dates").textContent = `${dateLabel(record.source_created_on)} / ${dateLabel(source.published_on)}`;
   const note = dataset.comparison_breaks?.[0];
   $("method-note").replaceChildren();
   if (note) {
@@ -71,7 +82,7 @@ function renderLegend(scale) {
 }
 function renderOverview() {
   const record = selectedWeek(), values = record.diseases[state.disease];
-  $("period").textContent = `${dateLabel(record.start)} – ${dateLabel(record.end)}`;
+  $("period").textContent = `対象期間：${periodLabel(record.start, record.end)}`;
   $("national-rate").textContent = formatRate(values.rates[0]);
   $("national-reports").textContent = finite(values.reports[0]) ? nf.format(values.reports[0]) : "—";
   const diff = difference(0); $("national-change").textContent = changeText(diff); $("national-change").title = diff.reason || "（当週－前週）÷前週 × 100"; applyClass($("national-change"), diff.percent);
@@ -131,7 +142,7 @@ function renderTrend(points, name) {
   $("trend-table").replaceChildren(...points.map(point => {
     const row = document.createElement("tr");
     const week = document.createElement("td"), value = document.createElement("td"), source = document.createElement("td");
-    week.textContent = keyLabel(point.key); value.textContent = formatRate(point.rate);
+    week.textContent = weekWithDates(point.key); value.textContent = formatRate(point.rate);
     if (point.source) {
       const link = document.createElement("a"); link.href = point.source.csv_url; link.target = "_blank"; link.rel = "noopener noreferrer"; link.textContent = "CSV"; link.title = `取得：${stamp(point.source.retrieved_at)}`; source.append(link);
     } else source.textContent = "未収録";
@@ -143,7 +154,7 @@ function renderTrend(points, name) {
 function renderDetail() {
   const pref = dataset.prefectures.find(p => p.code === state.prefecture), values = selectedWeek().diseases[state.disease];
   $("pref-title").textContent = pref.name; $("prefecture").value = pref.code;
-  $("detail-disease").textContent = `${selectedDisease().name} · ${keyLabel(state.key)}`;
+  $("detail-disease").textContent = `${selectedDisease().name} · ${keyLabel(state.key)} · ${shortPeriod(selectedWeek().start, selectedWeek().end)}`;
   $("pref-rate").textContent = formatRate(values.rates[pref.index]);
   const diff = difference(pref.index); $("pref-change").textContent = changeText(diff); applyClass($("pref-change"), diff.percent);
   const rateMark = values.rate_marks[pref.index];
@@ -151,8 +162,8 @@ function renderDetail() {
   $("change-note").textContent = [diff.reason, finite(diff.delta) ? `前週との差：${diff.delta>0?"+":""}${diff.delta.toFixed(2)} 人/定点` : null, rawNote].filter(Boolean).join(" ／ ");
   $("pref-reports").textContent = finite(values.reports[pref.index]) ? nf.format(values.reports[pref.index]) : "—";
   if(trendStart && trendStart>state.key) trendStart=state.key;
-  options($("range-start"),[["","自動（直近10週）"],...keys.filter(k=>k<=state.key).map(k=>[k,keyLabel(k)])],trendStart || "");
-  options($("range-end"),keys.filter(k=>dataset.weeks[k].diseases[state.disease]).map(k=>[k,keyLabel(k)]),state.key);
+  options($("range-start"),[["","自動（直近10週）"],...keys.filter(k=>k<=state.key).map(k=>[k,weekWithDates(k)])],trendStart || "");
+  options($("range-end"),keys.filter(k=>dataset.weeks[k].diseases[state.disease]).map(k=>[k,weekWithDates(k)]),state.key);
   const count = trendStart ? Math.round((Date.parse(selectedWeek().start)-Date.parse(dataset.weeks[trendStart].start))/604800000)+1 : 10;
   $("trend-title").textContent=trendStart ? "指定期間の推移" : "直近10週の推移";
   renderTrend(history(dataset,state.key,state.disease,pref.index,count),pref.name);
@@ -161,6 +172,54 @@ function selectPrefecture(code) {state.prefecture=code;renderMapAndList();render
 function saveUrl() {const params = new URLSearchParams({disease:state.disease,year:state.key.split("-")[0],week:String(Number(state.key.split("-")[1])),prefecture:state.prefecture}); window.history.replaceState(null,"",`${location.pathname}?${params}`);}
 function render() {renderOverview();renderMapAndList();renderDetail();renderSources();saveUrl();}
 function moveWeek(offset) {const available=keys.filter(key=>dataset.weeks[key].diseases[state.disease]);const next=available[available.indexOf(state.key)+offset];if(next){state.key=next;fillYears();render();}}
+const ADMIN_KEY = "idwr-admin";
+// ?admin=1 turns admin mode on for this browser, ?admin=0 turns it off.
+function adminMode() {
+  const flag = new URLSearchParams(location.search).get("admin");
+  try {
+    if (flag === "1") localStorage.setItem(ADMIN_KEY, "1");
+    if (flag === "0") localStorage.removeItem(ADMIN_KEY);
+    return localStorage.getItem(ADMIN_KEY) === "1";
+  } catch { return flag === "1"; }
+}
+function workflowUrl() {
+  const host = location.hostname, first = location.pathname.split("/").filter(Boolean)[0];
+  const [owner, repo] = host.endsWith(".github.io") && first ? [host.split(".")[0], first] : ["yoshihiro-kitajima", "idwr-map"];
+  return `https://github.com/${owner}/${repo}/actions/workflows/update-data.yml`;
+}
+async function loadData(fresh) {
+  // A query string and no-store skip both the browser cache and the Pages CDN cache.
+  const response = await fetch(fresh ? `./data/data.json?t=${Date.now()}` : "./data/data.json", {cache: fresh ? "no-store" : "default"});
+  if (!response.ok) throw new Error("データを読み込めません");
+  const next = await response.json();
+  if (next.schema_version !== 1 || next.prefectures?.length !== 47 || !Object.keys(next.weeks || {}).length) throw new Error("データ形式が想定と異なります");
+  return next;
+}
+function applyData(next) {
+  dataset = next; keys = Object.keys(dataset.weeks).sort(); state.key = dataset.latest;
+  options($("disease"), dataset.diseases.map(d => [d.id, d.name]), state.disease); fillYears(); render();
+  $("latest-label").textContent = `最新公開データ：${weekWithDates(dataset.latest)}`;
+}
+let watchTimer = null;
+function watchForNewData() {
+  const status = $("update-status"), before = dataset.generated_at, deadline = Date.now() + 20 * 60 * 1000;
+  clearInterval(watchTimer);
+  status.textContent = "開いたGitHubの画面で「Run workflow」を押してください。公開が終わると、このページが新しいデータを自動で読み込みます（通常5〜10分）。";
+  watchTimer = setInterval(async () => {
+    try {
+      const next = await loadData(true);
+      if (next.generated_at !== before) {
+        clearInterval(watchTimer); applyData(next);
+        status.textContent = `新しいデータを読み込みました：${weekWithDates(dataset.latest)}`;
+        return;
+      }
+    } catch { /* keep waiting */ }
+    if (Date.now() > deadline) {
+      clearInterval(watchTimer);
+      status.textContent = "20分待ちましたが、新しいデータは公開されませんでした。公式データに変更がないときは公開ページも変わりません。結果はGitHubのActions画面で確認できます。";
+    }
+  }, 30000);
+}
 async function init() {
   try {
     const [dataResponse,mapResponse] = await Promise.all([fetch("./data/data.json"),fetch("./assets/japan.svg")]);
@@ -188,7 +247,7 @@ async function init() {
     if(dataset.prefectures.some(p=>p.code===query.get("prefecture"))) state.prefecture=query.get("prefecture");
     options($("disease"),dataset.diseases.map(d=>[d.id,d.name]),state.disease);fillYears();
     options($("prefecture"),dataset.prefectures.map(p=>[p.code,p.name]),state.prefecture);
-    $("latest-label").textContent=`最新公開データ：${keyLabel(dataset.latest)}`;
+    $("latest-label").textContent=`最新公開データ：${weekWithDates(dataset.latest)}`;
     $("disease").addEventListener("change",()=>{state.disease=$("disease").value;fillYears();render();});
     $("year").addEventListener("change",()=>{fillWeeks();render();});
     $("week").addEventListener("change",()=>{state.key=$("week").value;render();});
@@ -200,15 +259,17 @@ async function init() {
       try {
         const response=await fetch("./api/update",{method:"POST",headers:{"X-IDWR-Update":"1"}});
         const result=await response.json();if(!response.ok) throw new Error(result.error || "更新に失敗しました");
-        const dataResponse=await fetch("./data/data.json",{cache:"no-store"});if(!dataResponse.ok) throw new Error("更新後のデータを読み込めません");
-        dataset=await dataResponse.json();keys=Object.keys(dataset.weeks).sort();state.key=dataset.latest;
-        options($("disease"),dataset.diseases.map(d=>[d.id,d.name]),state.disease);fillYears();render();
-        $("latest-label").textContent=`最新公開データ：${keyLabel(dataset.latest)}`;
-        status.textContent=`更新確認完了：${keyLabel(dataset.latest)}。公式に未公開の週は表示しません。`;
+        applyData(await loadData(true));
+        status.textContent=`更新確認完了：${weekWithDates(dataset.latest)}。公式に未公開の週は表示しません。`;
       }catch(error){status.textContent=error.message;}finally{button.disabled=false;}
     });
     if(location.protocol!=="file:") {
       fetch("./api/capabilities",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(value=>{if(value?.update){$("update-data").hidden=false;$("update-data").disabled=false;$("update-status").textContent="ボタンを押すと、JIHSの最新公開データを取得します。";}}).catch(()=>{});
+    }
+    if(adminMode()) {
+      const run=$("run-update");run.hidden=false;
+      $("update-status").textContent="管理者モード：ボタンを押すとGitHubの更新画面が開きます。";
+      run.addEventListener("click",()=>{window.open(workflowUrl(),"_blank","noopener,noreferrer");watchForNewData();});
     }
     $("prev-week").addEventListener("click",()=>moveWeek(-1));$("next-week").addEventListener("click",()=>moveWeek(1));
     render();

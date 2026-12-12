@@ -15,7 +15,7 @@ const periodLabel = (start, end) => {
   return `${dateLabel(start)}〜${a.y === b.y ? "" : `${b.y}年`}${b.m}月${b.d}日（${b.wd}）`;
 };
 // 11/23〜11/29
-const shortPeriod = (start, end) => {const a = ymd(start), b = ymd(end); return `${a.m}/${a.d}〜${b.m}/${b.d}`;};
+const shortPeriod = (start, end) => {const a = ymd(start), b = ymd(end); return `${a.m}/${a.d}\u2060〜\u2060${b.m}/${b.d}`;}; // word joiners keep the range on one line
 const keyLabel = key => {const [y,w] = key.split("-"); return `${y}年第${Number(w)}週`;};
 const weekWithDates = key => {const r = dataset.weeks[key]; return r ? `${keyLabel(key)}（${shortPeriod(r.start, r.end)}）` : keyLabel(key);};
 function options(select, values, chosen) {
@@ -122,7 +122,7 @@ function renderTrend(points, name) {
   for (let i=0;i<=3;i++) {
     const rate = maximum * i / 3;
     svg.append(svgNode("line", {x1:left,y1:y(rate),x2:w-right,y2:y(rate),stroke:"#e3ebf1","stroke-dasharray":"3 3"}));
-    svg.append(svgNode("text", {x:left-7,y:y(rate)+3,"text-anchor":"end",fill:"#6b8091","font-size":"9"}, rate.toFixed(maximum<3?2:1)));
+    svg.append(svgNode("text", {x:left-7,y:y(rate)+3,"text-anchor":"end",fill:"#6b8091","font-size":"10"}, rate.toFixed(maximum<3?2:1)));
   }
   let segment = [];
   const flush = () => {if (segment.length > 1) svg.append(svgNode("polyline", {points:segment.join(" "),fill:"none",stroke:"#287f85","stroke-width":"2.3","stroke-linejoin":"round"})); segment = [];};
@@ -136,7 +136,8 @@ function renderTrend(points, name) {
       const circle = svgNode("circle",{cx:x(i),cy:y(point.rate),r:i===points.length-1?4:2.5,fill:i===points.length-1?"#157b76":"#fff",stroke:"#287f85","stroke-width":"1.5"});
       circle.append(svgNode("title",{},`${keyLabel(point.key)}：${formatRate(point.rate)}`)); svg.append(circle);
     }
-    if (i % Math.max(1,Math.ceil((points.length-1)/5)) === 0 || i === points.length-1) svg.append(svgNode("text",{x:x(i),y:h-13,"text-anchor":"middle",fill:"#6b8091","font-size":"9"},`${point.key.slice(2,4)}/${Number(point.key.split("-")[1])}週`));
+    const step = Math.max(1,Math.ceil((points.length-1)/5)), last = points.length-1;
+    if ((i % step === 0 && last - i >= step) || i === last) svg.append(svgNode("text",{x:x(i),y:h-12,"text-anchor":i===0?"start":i===points.length-1?"end":"middle",fill:"#3f5568","font-size":"11","font-weight":"600"},dataset.weeks[point.key] ? (({m,d}) => `${m}/${d}`)(ymd(dataset.weeks[point.key].start)) : `${Number(point.key.split("-")[1])}週`));
   });
   $("trend").replaceChildren(svg);
   $("trend-table").replaceChildren(...points.map(point => {
